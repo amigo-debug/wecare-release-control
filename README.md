@@ -8,9 +8,9 @@
 
 1. 登入獲邀的 GitHub 帳戶，開啟上方入口，按 **Run workflow**，保持分支為 `main`。
 2. `project` 選 `website`（官網）或 `erp`（ERP）。
-3. `operation` 選 `check`（只檢查）、`publish`（發佈）或 `rollback`（回退）。
-4. `version` 輸入下方版本表的代號。只檢查時不勾確認；更改正式版本時必須自行勾選確認，再按 Run workflow。
-5. 查看該次 Summary。`checked` 只代表只讀檢查完成；`verified` 代表正式域名映射已讀回；`already-current` 代表沒有改動。
+3. 首次使用選 `check`、`current`，不勾確認，按 **Run workflow**。另一個專案須獨立檢查。版本欄會公開顯示，只可填版本代號。
+4. 打開該次 Summary，核對 `productionUrl`。只有 `checked` 且 `isCurrent=true` 才代表指定部署與當時正式域名一致。若檢查期間換版，待版本穩定後再做只讀檢查。
+5. 發佈或回退時分別選 `publish` 或 `rollback`，輸入版本表中已核准該操作的固定代號，自行勾選確認。不能用 `current` 或只供檢查的版本。`verified` 代表正式域名映射已讀回；`already-current` 代表沒有改動。
 
 發佈成功不等於業務功能已驗收：完成後仍須核對正式網站，ERP 須使用正常登入及獲准資料測試。遇到 `uncertain`／`unverified`，先核對正式域名及 Vercel 記錄，不要重複按發佈。
 
@@ -18,6 +18,7 @@
 
 | 專案 | 代號 | 用途 |
 | --- | --- | --- |
+| 官網、ERP | `current` | 即時查核所選專案的正式網址，只可 check，不會建立核准紀錄 |
 | 官網 | `baseline-20261111` | 2026-11-11 觀察到的現有正式版本，只可 check |
 | ERP | `baseline-20261111` | 2026-11-11 觀察到的現有正式版本，只可 check |
 

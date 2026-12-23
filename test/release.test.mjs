@@ -106,7 +106,70 @@ test('check performs only GET and returns a sanitized summary', async () => {
   const result = await run(makePlan(), mock);
   assert.ok(mock.calls.every(x => x.method === 'GET'));
   assert.equal(result.status, 'checked');
+  assert.equal(result.isCurrent, false);
   assert.ok(!JSON.stringify(result).includes(env.VERCEL_TOKEN));
+});
+for (const [project, projectId, domain] of [
+  ['website', targetId, 'wecarenursing.com.hk'],
+  ['erp', 'prj_HbHDYufrr0p2K88pmS4oQ9Sw6U3d', 'erpsystem.wecarenursing.com.hk'],
+]) {
+  test(`${project}: operator can check the live domain without a catalog entry or a write`, async () => {
+    const plan = makePlan({ project, version: 'current' }, {
+      RELEASE_ENABLED: 'false', GITHUB_ACTOR: 'test-operator', GITHUB_TRIGGERING_ACTOR: 'test-operator',
+    }, {});
+    const calls = [];
+    const fetcher = async (url, options) => {
+      const { pathname } = new URL(url);
+      calls.push([options.method, pathname]);
+      if (pathname === '/v9/projects') return Response.json({ projects: [{ id: projectId }] });
+      if (pathname.startsWith('/v9/projects/')) return new Response(null, { status: 403 });
+      if (pathname === '/v4/aliases/' + domain) {
+        return Response.json({ alias: domain, projectId, deploymentId: 'dpl_LiveV2' });
+      }
+      if (pathname === '/v13/deployments/dpl_LiveV2') {
+        return Response.json({ id: 'dpl_LiveV2', projectId, target: 'production', state: 'READY' });
+      }
+      throw new Error('Unexpected URL');
+    };
+    const result = await executeRelease(plan, env.VERCEL_TOKEN, { fetcher });
+    assert.equal(result.deploymentId, 'dpl_LiveV2');
+    assert.equal(result.status, 'checked');
+    assert.equal(result.isCurrent, true);
+    assert.ok(calls.every(([method]) => method === 'GET'));
+  });
+}
+test('current is reserved for inspection, even with a matching approved entry', () => {
+  for (const operation of ['publish', 'rollback']) {
+    assert.throws(() => makePlan({ version: 'current', operation, confirm: 'true' }, {},
+      { website: { current: version } }), /only/i);
+  }
+});
+test('live lookup still rejects non-operators and an alias from the wrong project', async () => {
+  assert.throws(() => makePlan({ version: 'current' }, { GITHUB_ACTOR: 'unknown' }), /allowlist/);
+  const mock = transport();
+  const { fetcher } = mock;
+  mock.fetcher = async (url, options) => {
+    if (new URL(url).pathname.startsWith('/v4/aliases/')) {
+      return Response.json({ projectId: 'prj_Other', alias: 'wecarenursing.com.hk', deploymentId: 'dpl_Other' });
+    }
+    return fetcher(url, options);
+  };
+  await assert.rejects(() => run(makePlan({ version: 'current' }), mock), /domain mapping/);
+  assert.ok(mock.calls.every(x => x.method === 'GET' && !x.path.includes('/deployments/')));
+});
+test('current check fails when the alias changes during the read', async () => {
+  const plan = makePlan({ version: 'current' });
+  const mock = transport({ current: version.deploymentId });
+  const { fetcher } = mock;
+  let aliasReads = 0;
+  mock.fetcher = async (url, options) => {
+    if (new URL(url).pathname.startsWith('/v4/aliases/') && ++aliasReads === 2) {
+      return Response.json({ projectId: targetId, alias: 'wecarenursing.com.hk', deploymentId: 'dpl_Moved' });
+    }
+    return fetcher(url, options);
+  };
+  await assert.rejects(() => run(plan, mock), /changed/i);
+  assert.ok(mock.calls.every(x => x.method === 'GET'));
 });
 test('scope failure reports only safe diagnostic flags, never provider data', async () => {
   const mock = transport({ broad: true });
