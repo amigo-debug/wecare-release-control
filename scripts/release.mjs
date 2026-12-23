@@ -27,6 +27,13 @@ export function planRelease(input, env, catalog) {
   'Operator is not in the administrator-managed release allowlist.');
   requireCondition(has(TARGETS, input.project), 'Only website and erp targets are allowed.');
   requireCondition(['check', 'publish', 'rollback'].includes(input.operation), 'Unsupported operation.');
+  const plan = { target: TARGETS[input.project], project: input.project,
+    version: input.version, operation: input.operation };
+  // A moving alias can never stand in for a reviewed, immutable release.
+  if (input.version === 'current') {
+    requireCondition(input.operation === 'check', 'The current version is read-only.');
+    return Object.freeze({ ...plan, release: null });
+  }
   requireCondition(typeof input.version === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(input.version)
     && has(catalog, input.project) && has(catalog[input.project], input.version),
   'Choose an existing version key from the reviewed release catalog.');
@@ -41,8 +48,7 @@ export function planRelease(input, env, catalog) {
       && ['application', 'database', 'automation'].every(key => release.checks?.[key] === true),
     'This version has not passed the application, database and automation review for this operation.');
   }
-  return Object.freeze({ target: TARGETS[input.project], project: input.project,
-    version: input.version, operation: input.operation, release: Object.freeze(release) });
+  return Object.freeze({ ...plan, release: Object.freeze(release) });
 }
 
 export async function executeRelease(plan, token, {
@@ -84,8 +90,10 @@ export async function executeRelease(plan, token, {
     + `hasMore=${Boolean(listing.pagination?.next)}. No release was attempted.`);
   const other = Object.values(TARGETS).find(t => t.projectId !== plan.target.projectId);
   await request(`/v9/projects/${other.projectId}`, { denied: true });
-  const deployment = await request(`/v13/deployments/${plan.release.deploymentId}`);
-  requireCondition(deployment.id === plan.release.deploymentId
+  const inspectingLive = plan.operation === 'check' && plan.version === 'current';
+  const selectedId = inspectingLive ? await currentDeployment() : plan.release.deploymentId;
+  const deployment = await request(`/v13/deployments/${selectedId}`);
+  requireCondition(deployment.id === selectedId
     && (deployment.projectId || deployment.project?.id) === plan.target.projectId
     && (!deployment.ownerId || deployment.ownerId === TEAM)
     && deployment.target === 'production'
@@ -106,7 +114,11 @@ export async function executeRelease(plan, token, {
   const previousDeploymentId = await currentDeployment();
   const result = { project: plan.project, operation: plan.operation, version: plan.version,
     deploymentId: deployment.id, previousDeploymentId, productionUrl: `https://${plan.target.domain}` };
-  if (plan.operation === 'check') return { ...result, status: 'checked' };
+  if (plan.operation === 'check') {
+    const isCurrent = previousDeploymentId === deployment.id;
+    requireCondition(!inspectingLive || isCurrent, 'Production changed during the check. Run the read-only check again.');
+    return { ...result, status: 'checked', isCurrent };
+  }
   if (previousDeploymentId === deployment.id) return { ...result, status: 'already-current' };
   if (plan.operation === 'rollback') {
     const candidates = await request(`/v7/deployments?projectId=${plan.target.projectId}&target=production&state=READY&rollbackCandidate=true&limit=100`);

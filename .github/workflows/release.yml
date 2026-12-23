@@ -14,10 +14,10 @@ on:
         required: true
         options: [check, publish, rollback]
       version:
-        description: '已核准版本代號，見 releases.json；baseline 只可檢查'
+        description: 'current 只檢查現行版本；發佈或回退必須填寫已核准版本代號'
         type: string
         required: true
-        default: baseline-20261111
+        default: current
       confirm:
         description: '我已測試選定版本，確認更改正式網站；check 不需要勾選'
         type: boolean
